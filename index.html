@@ -1,0 +1,165 @@
+﻿<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Discord 消息面板</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #1a1b1e; color: #dcddde; }
+  .header { background: #2b2d31; padding: 16px 24px; border-bottom: 1px solid #3f4147; display: flex; align-items: center; gap: 16px; position: sticky; top: 0; z-index: 100; flex-wrap: wrap; }
+  .header h1 { font-size: 20px; }
+  .badge { background: #5865f2; color: #fff; padding: 2px 10px; border-radius: 12px; font-size: 12px; }
+  .badge.green { background: #3ba55c; }
+  .badge.orange { background: #f0b232; }
+  .controls { padding: 12px 24px; background: #1e1f22; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; border-bottom: 1px solid #3f4147; }
+  .controls input, .controls select { background: #383a40; border: 1px solid #4e5058; color: #dcddde; padding: 6px 12px; border-radius: 4px; font-size: 13px; }
+  .controls button { background: #5865f2; color: #fff; border: none; padding: 6px 16px; border-radius: 4px; cursor: pointer; font-size: 13px; }
+  .controls button:hover { background: #4752c4; }
+  .tabs { display: flex; border-bottom: 1px solid #3f4147; }
+  .tab { padding: 10px 24px; cursor: pointer; color: #949ba4; border-bottom: 2px solid transparent; font-size: 14px; }
+  .tab.active { color: #dcddde; border-bottom-color: #5865f2; }
+  .tab:hover { color: #dcddde; }
+  .content { padding: 16px 24px; max-width: 1200px; margin: 0 auto; }
+  .msg { background: #2b2d31; border-radius: 8px; padding: 12px 16px; margin-bottom: 8px; border-left: 3px solid #5865f2; }
+  .msg .meta { display: flex; gap: 8px; font-size: 12px; color: #949ba4; margin-bottom: 6px; flex-wrap: wrap; }
+  .msg .author { color: #5865f2; font-weight: 600; }
+  .msg .content { font-size: 14px; line-height: 1.5; word-break: break-word; white-space: pre-wrap; }
+  .msg .time { color: #6d6f78; font-size: 11px; }
+  .msg.forum { border-left-color: #f0b232; }
+  .msg.dm { border-left-color: #3ba55c; }
+  .summary-card { background: #2b2d31; border-radius: 8px; padding: 16px; margin-bottom: 12px; }
+  .summary-card h3 { color: #f0b232; margin-bottom: 8px; }
+  .summary-card .time { color: #949ba4; font-size: 12px; margin-bottom: 8px; }
+  .summary-card .preview { color: #b5bac1; font-size: 13px; line-height: 1.6; white-space: pre-wrap; }
+  .empty { text-align: center; padding: 48px; color: #6d6f78; }
+  .count-bar { display: flex; gap: 16px; margin-bottom: 16px; flex-wrap: wrap; }
+  .stat { background: #2b2d31; padding: 12px 20px; border-radius: 8px; flex: 1; min-width: 120px; text-align: center; }
+  .stat .num { font-size: 24px; font-weight: 700; color: #5865f2; }
+  .stat .label { font-size: 12px; color: #949ba4; margin-top: 4px; }
+  .loader { text-align: center; padding: 40px; color: #6d6f78; }
+  @media (max-width: 600px) {
+    .controls { flex-direction: column; }
+    .controls input, .controls select, .controls button { width: 100%; }
+  }
+</style>
+</head>
+<body>
+<div class="header">
+  <h1>📡 Discord 消息面板</h1>
+  <span class="badge" id="msgCount">0</span>
+  <span class="badge green">GitHub Pages</span>
+  <span style="color:#6d6f78;font-size:12px" id="timeLabel"></span>
+</div>
+
+<div class="controls">
+  <input type="text" id="search" placeholder="搜索消息内容..." oninput="filter()">
+  <select id="guildFilter" onchange="filter()"><option value="">所有服务器</option></select>
+  <select id="channelFilter" onchange="filter()"><option value="">所有频道</option></select>
+  <select id="typeFilter" onchange="filter()">
+    <option value="">全部类型</option>
+    <option value="forum">论坛</option>
+    <option value="dm">私信</option>
+    <option value="text">文字频道</option>
+  </select>
+  <button onclick="loadData()">🔄 刷新</button>
+</div>
+
+<div class="tabs">
+  <div class="tab active" onclick="switchTab('messages',this)">💬 消息</div>
+  <div class="tab" onclick="switchTab('summaries',this)">📋 摘要</div>
+</div>
+
+<div class="content" id="app"><div class="loader">加载中...</div></div>
+
+<script>
+let inbox = [], summaries = [], currentTab = 'messages';
+
+async function loadData() {
+  document.getElementById('timeLabel').textContent = '更新中...';
+  try {
+    const [ir, sr] = await Promise.all([
+      fetch('inbox.json?'+Date.now()),
+      fetch('summaries.json?'+Date.now())
+    ]);
+    inbox = await ir.json();
+    summaries = await sr.json();
+    render();
+  } catch(e) {
+    document.getElementById('app').innerHTML = '<div class="empty">❌ 加载失败，数据尚在推送中，请稍后刷新</div>';
+  }
+}
+
+function render() {
+  currentTab === 'messages' ? renderMessages() : renderSummaries();
+  document.getElementById('msgCount').textContent = inbox.length;
+  document.getElementById('timeLabel').textContent = new Date().toLocaleString('zh-CN');
+  const guilds = [...new Set(inbox.filter(m=>m.guild_name).map(m=>m.guild_name))];
+  const sel = document.getElementById('guildFilter');
+  if (sel.options.length <= 1) {
+    sel.innerHTML = '<option value="">所有服务器</option>' + guilds.map(g=>'<option value="'+g+'">'+g+'</option>').join('');
+  }
+}
+
+function getFiltered() {
+  const s = document.getElementById('search').value.toLowerCase();
+  const g = document.getElementById('guildFilter').value;
+  const t = document.getElementById('typeFilter').value;
+  return inbox.filter(m => {
+    if (s && !(m.content||'').toLowerCase().includes(s) && !(m.author||'').toLowerCase().includes(s)) return false;
+    if (g && m.guild_name !== g) return false;
+    if (t==='forum' && !m.is_forum_thread) return false;
+    if (t==='dm' && !m.is_dm) return false;
+    if (t==='text' && (m.is_forum_thread||m.is_dm)) return false;
+    return true;
+  }).reverse();
+}
+
+function filter() {
+  const g = document.getElementById('guildFilter').value;
+  const chans = [...new Set(inbox.filter(m=>!g||m.guild_name===g).filter(m=>m.guild_name&&m.channel_name).map(m=>m.guild_name+'/'+m.channel_name))];
+  const sel = document.getElementById('channelFilter');
+  sel.innerHTML = '<option value="">所有频道</option>' + chans.map(c=>'<option value="'+c+'">'+c+'</option>').join('');
+  render();
+}
+
+function renderMessages() {
+  const f = getFiltered();
+  const el = document.getElementById('app');
+  if (!f.length) { el.innerHTML = '<div class="empty">📭 暂无消息</div>'; return; }
+  const guilds = [...new Set(f.filter(m=>m.guild_name).map(m=>m.guild_name))];
+  const authors = [...new Set(f.map(m=>m.author))];
+  el.innerHTML = '<div class="count-bar">' +
+    `<div class="stat"><div class="num">${f.length}</div><div class="label">消息</div></div>` +
+    `<div class="stat"><div class="num">${guilds.length}</div><div class="label">服务器</div></div>` +
+    `<div class="stat"><div class="num">${authors.length}</div><div class="label">用户</div></div></div>`;
+  f.forEach(m => {
+    const cls = m.is_forum_thread?'msg forum': m.is_dm?'msg dm':'msg';
+    const loc = m.is_dm?'私信':(m.guild_name||'?')+'/'+(m.channel_name||'?');
+    const ts = m.timestamp?new Date(m.timestamp).toLocaleString('zh-CN'):'?';
+    el.innerHTML += `<div class="${cls}"><div class="meta"><span class="author">${esc(m.author||'?')}</span><span class="channel">${esc(loc)}</span><span class="time">${ts}</span></div><div class="content">${esc(m.content||'(空)')}</div></div>`;
+  });
+}
+
+function renderSummaries() {
+  const el = document.getElementById('app');
+  if (!summaries.length) { el.innerHTML = '<div class="empty">📋 暂无摘要（定时任务每天 08:00 / 22:00 生成）</div>'; return; }
+  el.innerHTML = `<div class="count-bar"><div class="stat"><div class="num">${summaries.length}</div><div class="label">摘要</div></div></div>`;
+  summaries.slice().reverse().forEach(s => {
+    el.innerHTML += `<div class="summary-card"><h3>📋 ${esc(s.title||'摘要')}</h3><div class="time">${s.time||''}</div><div class="preview">${esc(s.content||s.summary||'(空)')}</div></div>`;
+  });
+}
+
+function switchTab(tab, el) {
+  currentTab = tab;
+  document.querySelectorAll('.tab').forEach(t=>t.classList.remove('active'));
+  el.classList.add('active');
+  render();
+}
+
+function esc(t) { const d=document.createElement('div'); d.textContent=t; return d.innerHTML; }
+
+loadData();
+</script>
+</body>
+</html>
